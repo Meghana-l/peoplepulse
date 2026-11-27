@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PeoplePulse: workforce and compensation reporting</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%231f3a5f%27/%3E%3Cpath d=%27M6 22l6-8 5 4 9-11%27 fill=%27none%27 stroke=%27%23fff%27 stroke-width=%273%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E">
+<meta name="description" content="Workforce and compensation reporting for a sample firm: SQL pipeline, GraphQL API, role-based access and a data-quality audit, benchmarked against public labor data.">
+<style>
+  :root{
+    --navy:#1f3a5f; --ink:#1b2430; --muted:#5b6778; --line:#dfe5ee; --bg:#f6f8fb; --card:#fff;
+    --good:#1b7f4b; --bad:#b3372f; --accent:#2f6fdb; --warn:#9a6700;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+  header{background:var(--navy);color:#fff;padding:18px 24px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+  header h1{margin:0;font-size:20px;letter-spacing:.2px}
+  header p{margin:2px 0 0;font-size:13px;opacity:.85}
+  .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.14);font-size:13px}
+  .dot{width:9px;height:9px;border-radius:50%;background:#9aa7b8}
+  .pill.live .dot{background:#3ddc84}
+  .pill.sample .dot{background:#ffb020}
+  main{display:block;padding:20px 24px;max-width:1280px;margin:0 auto}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+  aside,.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+  aside{padding:14px 16px;align-self:start}
+  aside h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:14px 0 6px}
+  aside h2:first-child{margin-top:0}
+  .field{display:grid;grid-template-columns:1fr 96px;gap:8px;align-items:center;margin:6px 0;font-size:13px}
+  .field input{width:100%;padding:5px 7px;border:1px solid var(--line);border-radius:6px;font:inherit;text-align:right}
+  .field input:focus{outline:2px solid var(--accent);border-color:transparent}
+  .hint{font-size:12px;color:var(--muted)}
+  nav[role=tablist]{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:14px}
+  nav button{border:1px solid var(--line);background:#fff;padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer;color:var(--muted)}
+  nav button[aria-selected=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+  .panel{display:none}.panel.on{display:block}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:14px}
+  .kpi{padding:14px 16px}
+  .kpi .l{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .kpi .v{font-size:24px;font-weight:650;margin:2px 0}
+  .kpi .s{font-size:13px;color:var(--muted)}
+  .good{color:var(--good)}.bad{color:var(--bad)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media (max-width:1100px){.grid2{grid-template-columns:1fr}}
+  .card{padding:14px 16px;margin-bottom:14px}
+  .card h3{margin:0 0 8px;font-size:15px}
+  svg{width:100%;height:auto;display:block}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:6px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;background:#fafbfd}
+  .scroll{overflow-x:auto}
+  button.act{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+  button.act:disabled{opacity:.6;cursor:wait}
+  button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+  .note{background:#fff8e6;border:1px solid #f1dca5;color:#5c4400;border-radius:8px;padding:10px 12px;font-size:13px}
+  .tag{font-size:11px;background:#eef3fb;color:var(--navy);border-radius:5px;padding:2px 6px;margin-left:6px}
+  .comm{white-space:pre-wrap}
+  dl{margin:0}dt{font-weight:650;margin-top:10px}dd{margin:2px 0 0;color:#344054}
+  footer{max-width:1280px;margin:0 auto;padding:0 24px 28px;color:var(--muted);font-size:12px}
+  select{padding:5px 8px;border:1px solid var(--line);border-radius:6px;font:inherit}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:4px;flex-wrap:wrap}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+
+  .sev{font-size:11px;font-weight:650;border-radius:5px;padding:2px 7px;text-transform:uppercase;letter-spacing:.04em}
+  .sev.high{background:#fde8e6;color:#8f2a23}.sev.medium{background:#fff1d6;color:#7a4e00}.sev.low{background:#e8f1fb;color:#24558f}
+  .hide{color:#8a94a3;font-style:italic}
+  .bar{height:8px;border-radius:4px;background:#e6ebf2;min-width:90px;position:relative}
+  .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:#2f6fdb}
+  td.l,th.l{text-align:left}
+  textarea{width:100%;min-height:140px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;border:1px solid var(--line);border-radius:8px;padding:10px}
+  pre{background:#0f1b2d;color:#d8e3f5;border-radius:8px;padding:12px;overflow:auto;font-size:12.5px;max-height:420px;margin:8px 0 0}
+  .roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+  .rolecard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff}
+  .rolecard.on{border-color:var(--accent);box-shadow:0 0 0 2px #dbe7fb}
+  ol.steps{padding-left:20px}ol.steps li{margin:6px 0}
+  .sub{margin:-4px 0 8px;font-size:13px;color:var(--muted)}
+  h2.sec{font-size:16px;margin:4px 0 10px;color:var(--navy)}
+  .insights{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:18px}
+  @media (max-width:900px){.insights{grid-template-columns:repeat(2,1fr)}}
+  @media (max-width:560px){.insights{grid-template-columns:1fr}}
+  .ins{margin:0;padding:14px 16px 14px;border-top:4px solid var(--accent)}
+  .ins.warn{border-top-color:#d98a00}.ins.bad{border-top-color:var(--bad)}.ins.good{border-top-color:var(--good)}
+  .ins .big{font-size:28px;font-weight:700;line-height:1.15;color:var(--navy)}
+  .ins .t{font-weight:600;margin:4px 0 2px}
+  .ins .s{font-size:13px;color:var(--muted)}
+  .tip{position:absolute;display:none;pointer-events:none;background:#0f1b2d;color:#fff;font-size:12.5px;line-height:1.5;padding:7px 10px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.2);z-index:5;white-space:nowrap}
+  .filter{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+  .filter label{font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>PeoplePulse</h1><p>Workforce and compensation reporting for a sample firm</p></div>
+  <div class="row">
+    <label class="pill" for="role" title="Switch roles to see what each person is allowed to see">View as&nbsp;
+      <select id="role" aria-label="View as role">
+        <option value="executive">Executive</option>
+        <option value="hrbp" selected>HR business partner</option>
+        <option value="hr_admin">HR admin</option>
+      </select></label>
+    <span class="pill sample" id="statusPill"><span class="dot"></span><span id="statusText">loading…</span></span>
+  </div>
+</header>
+<main>
+  <div id="roleNote" class="note" style="margin-bottom:14px"></div>
+  <nav role="tablist" id="tabs">
+    <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
+    <button role="tab" data-tab="hiring" aria-selected="false">Hiring</button>
+    <button role="tab" data-tab="pay" aria-selected="false">Pay</button>
+    <button role="tab" data-tab="dq" aria-selected="false">Data health</button>
+    <button role="tab" data-tab="api" aria-selected="false">Ask the data</button>
+    <button role="tab" data-tab="how" aria-selected="false">About</button>
+  </nav>
+
+  <section class="panel on" id="p-overview">
+    <h2 class="sec">What the data is saying</h2>
+    <div class="insights" id="insights"></div>
+    <div class="filter"><label for="dept">Look at</label>
+      <select id="dept"><option value="">The whole firm</option></select>
+      <span class="hint">Pick a department to update the numbers and charts below. Hover over a chart to read exact values.</span></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="grid2">
+      <div class="card"><h3>How many people work here</h3><p class="sub">People employed at the end of each month.</p><div id="chHeadcount"></div></div>
+      <div class="card"><h3>How many people are leaving</h3><p class="sub">Share of people who left in the past 12 months. Blue chose to leave. Red were let go.</p><div id="chAttr"></div>
+        <div class="legend"><span><i class="sw" style="background:#2f6fdb"></i>Chose to leave</span><span><i class="sw" style="background:#b3372f"></i>Let go</span></div></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>Are we losing people faster than the industry? <span class="tag" id="benchTag"></span></h3><p class="sub">Share of people who quit each month, compared with U.S. finance and insurance companies.</p><div id="chBench"></div>
+        <div class="legend"><span><i class="sw" style="background:#2f6fdb"></i>This firm (monthly)</span><span><i class="sw" style="background:#9a6700"></i>U.S. Finance and Insurance</span></div>
+        <p class="hint" id="benchNote"></p></div>
+      <div class="card"><h3>Who is leaving</h3><p class="sub">By department, over the last 12 months.</p><div class="scroll" id="deptAttr"></div></div>
+    </div>
+  </section>
+
+  <section class="panel" id="p-hiring">
+    <div class="card"><h3>How long does it take to hire?</h3><p class="sub">Days from opening a job to filling it, and how many jobs are still open.</p><div class="scroll" id="hiringTable"></div>
+      <p class="hint">Time to fill = days from requisition opened to filled. Requisitions with impossible dates are quarantined and excluded.</p></div>
+    <div class="card"><h3>Hiring speed by department</h3><p class="sub">The typical number of days to fill a job.</p><div id="chHiring" style="max-width:760px"></div></div>
+  </section>
+
+  <section class="panel" id="p-pay">
+    <div class="card">
+      <div class="row"><h3 style="margin:0">How people are paid</h3>
+        <label>Group by <select id="groupBy">
+          <option value="LEVEL">Level</option><option value="DEPARTMENT">Department</option>
+          <option value="LOCATION">Location</option><option value="DEPARTMENT_LEVEL">Department and level</option></select></label></div>
+      <p class="sub" style="margin-top:6px">Pay is compared with the pay band for each level. A ratio of 1.00 means paid exactly at the middle of the band.</p><div id="payMsg"></div><div class="scroll" id="payTable" style="margin-top:8px"></div>
+      <p class="hint">Comp ratio = salary / pay-band midpoint (1.00 = at midpoint). Groups smaller than the role's minimum are hidden so a single person's pay can't be read from an average.</p>
+    </div>
+    <div class="card"><h3>What the firm pays out each month</h3><p class="sub">Salaries plus bonuses. The spike each March is bonus season.</p><div id="chCost" style="max-width:760px"></div>
+      <p class="hint">Bonuses are paid in March. Payroll paid after someone left is excluded and listed under Data quality.</p></div>
+  </section>
+
+  <section class="panel" id="p-dq">
+    <div class="kpis" id="dqKpis"></div>
+    <div class="card"><h3>Problems found in the raw data</h3><p class="sub">Before any number is shown, the data is checked. Each problem is fixed, set aside, or flagged. Nothing is hidden.</p><div class="scroll" id="dqTable"></div>
+      <p class="hint">Nothing is silently dropped: untrustworthy records are quarantined with a reason, fixable ones are corrected, and everything is counted here.</p></div>
+  </section>
+
+  <section class="panel" id="p-api">
+    <div class="card"><h3>Ask the data directly</h3>
+      <p class="hint" style="margin-top:0">This is how the dashboard gets its numbers: it sends a short question to the API and gets exactly the fields it asked for. Try the examples, then switch the "View as" role at the top and run the same one again to see what each role is allowed to see.</p>
+      <div class="row"><label>Example <select id="preset"></select></label><button class="act" id="runQ">Run query</button></div>
+      <textarea id="q" spellcheck="false" aria-label="GraphQL query"></textarea>
+      <pre id="out">Press "Run query".</pre></div>
+  </section>
+
+  <section class="panel" id="p-how">
+    <div class="card"><h3>What is this?</h3>
+      <p>Every company keeps records about its people: who works there, who joined, who left and what they are paid. A people analytics team turns those records into answers leaders can use. PeoplePulse is a small version of that job.</p>
+      <p class="note">Every person, salary and job opening shown here is <b>sample</b> data. The industry line on the quits chart is <b>real</b> public data from the U.S. Bureau of Labor Statistics when a key is configured, and a labelled sample otherwise.</p></div>
+    <div class="card"><h3>How the numbers get here</h3>
+      <ol class="steps">
+        <li><b>Collect:</b> three exports arrive from the HR system, payroll and recruiting.</li>
+        <li><b>Clean:</b> duplicates are removed, spellings are standardised and records that make no sense are set aside.</li>
+        <li><b>Check:</b> ten checks look for problems and count them (see Data health).</li>
+        <li><b>Protect:</b> before anything is shown, it passes through the viewer's role. Pay details are limited and small groups are hidden so nobody's salary can be worked out.</li>
+        <li><b>Show:</b> the dashboard and a monthly report read the cleaned numbers.</li>
+      </ol></div>
+    <div class="card"><h3>Words used here</h3><dl>
+      <dt>Headcount</dt><dd>How many people work at the firm at a given time.</dd>
+      <dt>Attrition</dt><dd>The share of people who left over the past 12 months.</dd>
+      <dt>Quits rate</dt><dd>The share of people who chose to leave in a month.</dd>
+      <dt>Comp ratio</dt><dd>A person's pay divided by the middle of the pay band for their level.</dd>
+      <dt>Time to fill</dt><dd>Days from opening a job to hiring someone.</dd></dl></div>
+  </section>
+</main>
+<footer>Sample firm and sample data. Industry benchmark: U.S. Bureau of Labor Statistics (JOLTS) via FRED. Not affiliated with any employer.</footer>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (v, d=0) => v == null ? "-" : Number(v).toLocaleString(undefined, {maximumFractionDigits:d, minimumFractionDigits:d});
+const money = v => v == null ? "-" : v >= 1e6 ? "$" + (v/1e6).toFixed(1) + "M" : "$" + Math.round(v).toLocaleString();
+let ROLE = "hrbp", D = {};
+
+async function gql(query, variables){
+  const r = await fetch("/api/graphql", {method:"POST", headers:{"Content-Type":"application/json","X-Role":ROLE}, body: JSON.stringify({query, variables})});
+  return r.json();
+}
+
+// ---------------------------------------------------------------- charts (hand-rolled SVG)
+function niceTicks(lo, hi, n=4){
+  const span = (hi - lo) || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1,2,2.5,5,10].map(m => m*mag).find(s => s >= step0) || step0;
+  const start = Math.floor(lo/step + 1e-9)*step, ticks = [];
+  for (let v = start; ; v += step) { ticks.push(+v.toFixed(10)); if (v >= hi - 1e-9) break; }
+  return ticks;
+}
+function lineChart(el, labels, series, fmt = v => Math.round(v).toLocaleString(), tipFmt = fmt){
+  const W=620,H=260,L=60,R=12,T=10,B=28;
+  const all = series.flatMap(s => s.values).filter(v => v != null);
+  if (!all.length){ el.innerHTML = '<p class="hint">Not enough history to chart.</p>'; return; }
+  const ticks = niceTicks(Math.min(...all), Math.max(...all));
+  const lo = ticks[0], hi = ticks[ticks.length-1];
+  const x = i => L + (W-L-R) * i / (labels.length-1), y = v => T + (H-T-B) * (1 - (v-lo)/((hi-lo)||1));
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  ticks.forEach(t => { s += `<line x1="${L}" x2="${W-R}" y1="${y(t)}" y2="${y(t)}" stroke="#e6ebf2"/><text x="${L-6}" y="${y(t)+4}" font-size="14" fill="#5b6778" text-anchor="end">${esc(fmt(t))}</text>`; });
+  labels.forEach((l,i) => { if ((labels.length-1-i) % 7 === 0) s += `<text x="${x(i)}" y="${H-8}" font-size="13" fill="#5b6778" text-anchor="${i === labels.length-1 ? "end" : (i === 0 ? "start" : "middle")}">${esc(l)}</text>`; });
+  series.forEach(se => {
+    let d = "", pen = false;
+    se.values.forEach((v,i) => { if (v == null){ pen = false; return; } d += `${pen?"L":"M"}${x(i).toFixed(1)},${y(v).toFixed(1)} `; pen = true; });
+    s += `<path d="${d}" fill="none" stroke="${se.color}" stroke-width="2.4" ${se.dash?'stroke-dasharray="5 4"':""}/>`;
+  });
+  el.innerHTML = s + "</svg>";
+  // hover: a guide line and a small box with the exact values
+  el.style.position = "relative";
+  const svg = el.querySelector("svg"), tip = document.createElement("div"); tip.className = "tip"; el.appendChild(tip);
+  const guide = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  guide.setAttribute("y1", T); guide.setAttribute("y2", H-B); guide.setAttribute("stroke", "#9aa7b8"); guide.setAttribute("stroke-dasharray", "3 3"); guide.style.display = "none"; svg.appendChild(guide);
+  svg.addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) / r.width * W;
+    const i = Math.max(0, Math.min(labels.length-1, Math.round((px-L) / (W-L-R) * (labels.length-1))));
+    guide.setAttribute("x1", x(i)); guide.setAttribute("x2", x(i)); guide.style.display = "";
+    tip.innerHTML = `<b>${esc(labels[i])}</b>` + series.filter(se => se.name).map(se => `<br><span style="color:${se.color}">&#9679;</span> ${esc(se.name)}: ${se.values[i] == null ? "-" : esc(tipFmt(se.values[i]))}`).join("");
+    tip.style.display = "block";
+    const tx = x(i) / W * r.width;
+    tip.style.left = Math.max(0, Math.min(r.width - tip.offsetWidth, tx + 12)) + "px"; tip.style.top = "4px";
+  });
+  svg.addEventListener("mouseleave", () => { guide.style.display = "none"; tip.style.display = "none"; });
+}
+function barChart(el, items, unit=""){
+  const W=620,H=250,L=44,R=12,T=16,B=44;
+  const ticks = niceTicks(0, Math.max(...items.map(i => i.value || 0)));
+  const hi = ticks[ticks.length-1], y = v => T + (H-T-B) * (1 - v/(hi||1));
+  const bw = (W-L-R)/items.length, pad = bw*0.22;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  ticks.forEach(t => { s += `<line x1="${L}" x2="${W-R}" y1="${y(t)}" y2="${y(t)}" stroke="#e6ebf2"/><text x="${L-6}" y="${y(t)+4}" font-size="14" fill="#5b6778" text-anchor="end">${Math.round(t)}</text>`; });
+  items.forEach((it,i) => {
+    if (it.value == null) return;
+    const x0 = L + i*bw + pad, top = y(it.value);
+    s += `<rect x="${x0}" y="${top}" width="${bw-2*pad}" height="${Math.max(2, y(0)-top)}" rx="3" fill="#2f6fdb"/>`;
+    s += `<text x="${x0+(bw-2*pad)/2}" y="${top-5}" font-size="14" font-weight="600" fill="#1b2430" text-anchor="middle">${it.value}${unit}</text>`;
+    it.label.split(" ").filter(w => w !== "&").slice(0,2).forEach((w,k) => { s += `<text x="${x0+(bw-2*pad)/2}" y="${H-B+16+k*14}" font-size="13" fill="#5b6778" text-anchor="middle">${esc(w)}</text>`; });
+  });
+  el.innerHTML = s + "</svg>";
+}
+
+// ---------------------------------------------------------------- panels
+const MAIN_Q = `{
+  me { role label description minGroup salaryStats employeeRows auditExamples compGroupings }
+  overview { asOf headcount headcountChange12m hires12m exits12m attrition12m voluntaryAttrition12m compCost12m windowStartHeadcount }
+  workforce { month headcount hires exitsVoluntary exitsInvoluntary quitsRate }
+  attritionTrend { month voluntary involuntary }
+  attritionByDepartment { department headcount exitsVoluntary exitsInvoluntary voluntaryRate involuntaryRate suppressed }
+  hiring { department filled medianDaysToFill averageDaysToFill openRequisitions averageOpenAgeDays }
+  compCost { month peoplePaid basePay bonus total }
+  dataQuality { summary { checksRun checksWithIssues highSeverityIssues recordsAffected }
+                checks { id title severity rowsAffected recordsChecked percent treatment status examples } }
+  benchmark { source note firmAverage12m industryAverage12m monthsCompared rows { month firmQuitsRate industryQuitsRate } }
+  compensation { group n averageCompRatio }
+}`;
+
+function kpi(l, v, s){ return `<div class="card kpi"><div class="l">${esc(l)}</div><div class="v">${v}</div><div class="s">${s}</div></div>`; }
+
+const oneIn = rate => `1 in ${Math.max(2, Math.round(100 / rate))}`;
+function insight(kind, big, title, sub){ return `<div class="card ins ${kind}"><div class="big">${big}</div><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div>`; }
+function renderInsights(){
+  const out = [], o = D.overview, bm = D.benchmark, dq = D.dataQuality.summary;
+  const att = D.attritionByDepartment.filter(r => !r.suppressed && r.voluntaryRate != null).sort((a,b) => b.voluntaryRate - a.voluntaryRate);
+  if (att.length > 1){ const t = att[0], c = att[att.length-1];
+    out.push(insight("warn", oneIn(t.voluntaryRate), `${t.department} people chose to leave this past year`, `${c.department} is the steadiest team: ${oneIn(c.voluntaryRate)}.`)); }
+  const hr = D.hiring.filter(r => r.medianDaysToFill != null).sort((a,b) => b.medianDaysToFill - a.medianDaysToFill);
+  if (hr.length > 1){ const t = hr[0], f = hr[hr.length-1];
+    out.push(insight("", `${Math.round(t.medianDaysToFill)} days`, `Typical time to fill a ${t.department} job`, `${f.department} jobs fill fastest, in ${Math.round(f.medianDaysToFill)} days.`)); }
+  const net = o.hires12m - o.exits12m;
+  out.push(insight(net >= 0 ? "good" : "bad", `${net >= 0 ? "+" : ""}${net} people`, "Net change in the past 12 months", `${num(o.hires12m)} joined and ${num(o.exits12m)} left.`));
+  if (bm.firmAverage12m != null && bm.industryAverage12m != null){
+    const d = bm.firmAverage12m - bm.industryAverage12m, word = Math.abs(d) < 0.05 ? "in line with" : (d < 0 ? "below" : "above");
+    out.push(insight(d > 0.05 ? "warn" : "good", `${num(bm.firmAverage12m,2)}%`, `Monthly quits rate, ${word} the industry`, `Industry average: ${num(bm.industryAverage12m,2)}%${bm.source === "live" ? " (real data from the U.S. Bureau of Labor Statistics)." : " (sample line)."}`)); }
+  const pr = (D.compensation || []).filter(r => r.averageCompRatio != null && r.n);
+  if (pr.length){ const w = pr.reduce((a,r) => a + r.averageCompRatio * r.n, 0) / pr.reduce((a,r) => a + r.n, 0), off = Math.abs(w - 1) * 100;
+    out.push(insight("good", `${num(w * 100, 0)}%`, "Average pay vs the middle of the pay band", off < 3 ? "Pay is right on target across the firm." : `Pay runs ${off.toFixed(0)}% ${w > 1 ? "above" : "below"} the band midpoint.`)); }
+  out.push(insight(dq.highSeverityIssues ? "bad" : "good", num(dq.recordsAffected), "Problems found in the raw data", `${dq.highSeverityIssues} kinds are serious. All were fixed, set aside or flagged. See Data health.`));
+  $("#insights").innerHTML = out.join("");
+}
+let V = null;
+async function loadDept(){
+  const dep = $("#dept").value;
+  const r = await gql(`query($d: String){ workforce(department: $d){ month headcount hires exitsVoluntary exitsInvoluntary quitsRate } attritionTrend(department: $d){ month voluntary involuntary total } compCost(department: $d){ month total } }`, {d: dep || null});
+  if (r.data) V = r.data;
+  renderTop();
+}
+function renderTop(){
+  const wf = V.workforce, last = wf[wf.length-1], tr = V.attritionTrend[V.attritionTrend.length-1];
+  const ch = last.headcount - wf[wf.length-13].headcount;
+  const hires = wf.slice(-12).reduce((a,r) => a + r.hires, 0), exits = wf.slice(-12).reduce((a,r) => a + r.exitsVoluntary + r.exitsInvoluntary, 0);
+  const cost = V.compCost.slice(-12).reduce((a,r) => a + r.total, 0);
+  $("#kpis").innerHTML =
+    kpi("People", num(last.headcount), `<span class="${ch>=0?"good":"bad"}">${ch>=0?"+":""}${ch}</span> in 12 months`) +
+    kpi("Joined / left, 12 months", `${num(hires)} / ${num(exits)}`, `as of ${esc(D.overview.asOf)}`) +
+    kpi("People leaving, 12 months", `${num(tr.total,1)}%`, `${num(tr.voluntary,1)}% chose to leave`) +
+    kpi("Pay out, 12 months", money(cost), "salaries and bonuses");
+  lineChart($("#chHeadcount"), wf.map(r => r.month), [{name:"People", values: wf.map(r => r.headcount), color:"#1f3a5f"}]);
+  lineChart($("#chAttr"), V.attritionTrend.map(r => r.month), [
+    {name:"Chose to leave", values: V.attritionTrend.map(r => r.voluntary), color:"#2f6fdb"},
+    {name:"Let go", values: V.attritionTrend.map(r => r.involuntary), color:"#b3372f"}], v => v.toFixed(0) + "%", v => v.toFixed(1) + "%");
+}
+function renderOverview(){
+  renderInsights();
+  const b = D.benchmark;
+  $("#benchTag").textContent = b.source === "live" ? "LIVE · BLS JOLTS via FRED" : "SAMPLE industry line";
+  lineChart($("#chBench"), b.rows.map(r => r.month), [
+    {name:"This firm", values: b.rows.map(r => r.firmQuitsRate), color:"#2f6fdb"},
+    {name:"Industry", values: b.rows.map(r => r.industryQuitsRate), color:"#9a6700", dash:true}], v => v.toFixed(1) + "%", v => v.toFixed(2) + "%");
+  $("#benchNote").innerHTML = `Over the last ${b.monthsCompared} months this firm averaged <b>${num(b.firmAverage12m,2)}%</b> a month and the industry <b>${num(b.industryAverage12m,2)}%</b>. ${esc(b.note)}`;
+  const max = Math.max(...D.attritionByDepartment.map(r => r.voluntaryRate || 0), 1);
+  $("#deptAttr").innerHTML = `<table><tr><th class="l">Department</th><th>People</th><th>Chose to leave</th><th class="l"></th><th>Let go</th></tr>` +
+    D.attritionByDepartment.map(r => r.suppressed
+      ? `<tr><td class="l">${esc(r.department)}</td><td>${r.headcount}</td><td colspan="3" class="hide">hidden: group too small for this role</td></tr>`
+      : `<tr><td class="l">${esc(r.department)}</td><td>${r.headcount}</td><td>${num(r.voluntaryRate,1)}%</td><td class="l"><div class="bar"><i style="width:${(r.voluntaryRate/max*100).toFixed(0)}%"></i></div></td><td>${num(r.involuntaryRate,1)}%</td></tr>`).join("") + `</table>`;
+  loadDept();
+}
+function renderHiring(){
+  $("#hiringTable").innerHTML = `<table><tr><th class="l">Department</th><th>Filled</th><th>Median days</th><th>Average days</th><th>Open roles</th><th>Avg age of open (days)</th></tr>` +
+    D.hiring.map(r => `<tr><td class="l">${esc(r.department)}</td><td>${r.filled}</td><td>${num(r.medianDaysToFill,0)}</td><td>${num(r.averageDaysToFill,0)}</td><td>${r.openRequisitions}</td><td>${num(r.averageOpenAgeDays,0)}</td></tr>`).join("") + `</table>`;
+  barChart($("#chHiring"), D.hiring.map(r => ({label:r.department, value: r.medianDaysToFill == null ? null : Math.round(r.medianDaysToFill)})));
+}
+function renderCost(){
+  lineChart($("#chCost"), D.compCost.map(r => r.month), [{name:"Paid out", values: D.compCost.map(r => r.total), color:"#1f3a5f"}], v => "$" + (v/1e6).toFixed(0) + "M", v => "$" + (v/1e6).toFixed(1) + "M");
+}
+function renderDQ(){
+  const d = D.dataQuality, s = d.summary;
+  $("#dqKpis").innerHTML = kpi("Checks run", s.checksRun, `${s.checksWithIssues} found issues`) + kpi("High-severity issues", s.highSeverityIssues, "need a fix at the source") + kpi("Records affected", num(s.recordsAffected), "across all checks");
+  $("#dqTable").innerHTML = `<table><tr><th class="l">Check</th><th class="l">Severity</th><th>Found</th><th>Of</th><th>%</th><th class="l">What the pipeline did</th><th class="l">Example IDs</th></tr>` +
+    d.checks.map(c => `<tr><td class="l">${esc(c.title)}</td><td class="l"><span class="sev ${esc(c.severity)}">${esc(c.severity)}</span></td><td>${c.rowsAffected}</td><td>${num(c.recordsChecked)}</td><td>${num(c.percent,2)}</td><td class="l" style="white-space:normal;min-width:240px">${esc(c.treatment)}</td><td class="l">${c.examples.length ? esc(c.examples.join(", ")) : '<span class="hide">admin only</span>'}</td></tr>`).join("") + `</table>`;
+}
+async function loadPay(){
+  const g = $("#groupBy").value;
+  const r = await gql(`query($g: CompGroup){ compensation(groupBy:$g){ group n averageSalary medianSalary averageCompRatio averageBonusPercent suppressed } }`, {g});
+  const rows = r.data && r.data.compensation;
+  $("#payMsg").innerHTML = r.errors ? `<div class="note">${esc(r.errors[0].message)}</div>` : "";
+  if (!rows){ $("#payTable").innerHTML = ""; return; }
+  $("#payTable").innerHTML = `<table><tr><th class="l">Group</th><th>People</th><th>Average salary</th><th>Median salary</th><th>Comp ratio</th><th>Bonus % of salary</th></tr>` +
+    rows.map(x => x.suppressed
+      ? `<tr><td class="l">${esc(x.group)}</td><td>${x.n}</td><td colspan="4" class="hide">hidden: fewer than ${D.me.minGroup} people</td></tr>`
+      : `<tr><td class="l">${esc(x.group)}</td><td>${x.n}</td><td>${x.averageSalary == null ? '<span class="hide">not for this role</span>' : money(x.averageSalary)}</td><td>${x.medianSalary == null ? '<span class="hide">not for this role</span>' : money(x.medianSalary)}</td><td>${num(x.averageCompRatio,2)}</td><td>${x.averageBonusPercent == null ? "-" : num(x.averageBonusPercent,0) + "%"}</td></tr>`).join("") + `</table>`;
+}
+
+async function loadAll(){
+  const r = await gql(MAIN_Q);
+  if (!r.data){ $("#roleNote").textContent = (r.errors && r.errors[0].message) || "Could not load data."; return; }
+  D = r.data;
+  $("#roleNote").innerHTML = `<b>${esc(D.me.label)}:</b> ${esc(D.me.description)}`;
+  const live = D.benchmark.source === "live";
+  $("#statusPill").className = "pill " + (live ? "live" : "sample");
+  $("#statusText").textContent = live ? "LIVE industry benchmark" : "SAMPLE industry benchmark";
+  renderOverview(); renderHiring(); renderCost(); renderDQ(); loadPay();
+}
+
+// ---------------------------------------------------------------- API tab
+const PRESETS = {
+  "Overview": `{ me { label } overview { headcount attrition12m } }`,
+  "Pay by department and level": `{ compensation(groupBy: DEPARTMENT_LEVEL) { group n averageSalary suppressed } }`,
+  "Employee list (HR admin only)": `{ employees(limit: 5) { employeeId department level salary compRatio } }`,
+  "Data-quality report": `{ dataQuality { summary { checksRun recordsAffected } checks { id rowsAffected treatment examples } } }`,
+  "Attrition for one department": `{ attritionTrend(department: "Technology") { month voluntary involuntary } }`
+};
+Object.keys(PRESETS).forEach(k => $("#preset").insertAdjacentHTML("beforeend", `<option>${esc(k)}</option>`));
+$("#preset").onchange = () => { $("#q").value = PRESETS[$("#preset").value]; };
+$("#q").value = PRESETS["Overview"];
+$("#runQ").onclick = async () => {
+  $("#out").textContent = "Running…";
+  try { $("#out").textContent = JSON.stringify(await gql($("#q").value), null, 2).slice(0, 20000); }
+  catch(e){ $("#out").textContent = "Could not reach the API."; }
+};
+
+// ---------------------------------------------------------------- wiring
+document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("#tabs button").forEach(x => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + b.dataset.tab));
+}));
+$("#role").onchange = () => { ROLE = $("#role").value; loadAll(); };
+$("#groupBy").onchange = loadPay;
+$("#dept").onchange = loadDept;
+["Technology","Research","Trading","Operations","Finance","Human Capital","Legal & Compliance"].forEach(d => $("#dept").insertAdjacentHTML("beforeend", `<option>${esc(d)}</option>`));
+loadAll();
+</script>
+</body>
+</html>
