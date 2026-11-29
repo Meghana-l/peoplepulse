@@ -3,6 +3,8 @@
 **A dashboard that turns a company's messy people records into clear answers: who is joining, who is leaving, how
 long hiring takes, and whether pay is on track.**
 
+Link - peoplepulse-pied.vercel.app
+
 > Every person, salary and job opening in this project is **sample** data. It does not describe any real company or
 > employee. The one real input is a public industry statistic from the U.S. government (see "Real vs sample").
 
